@@ -33,6 +33,15 @@ from .config import TAG_TEXT, TAG_VIDEO
 from .packing import TEXT_ENCODER_LAYER
 
 
+def _insert_image_embeddings(inputs_embeds: mx.array, image_mask: mx.array, hidden: mx.array) -> mx.array:
+    """Place packed vision rows into the single sequence built by build_request."""
+    positions = np.flatnonzero(np.asarray(image_mask[0])).astype(np.uint32)
+    if len(positions) != hidden.shape[0]:
+        raise ValueError(f"Expected {len(positions)} image embeddings, got {hidden.shape[0]}")
+    inputs_embeds[0, mx.array(positions), :] = hidden.astype(inputs_embeds.dtype)
+    return inputs_embeds
+
+
 class MiniMaxH3TextEncoder:
     """Qwen3-VL-32B truncated to the layers MiniMax-H3 actually conditions on."""
 
@@ -442,7 +451,7 @@ class MiniMaxH3TextEncoder:
             )
             inputs_embeds = self.language.embed_tokens(input_ids)
             image_mask = input_ids == self.image_token_id
-            inputs_embeds = mx.where(image_mask[..., None], hidden.astype(inputs_embeds.dtype)[None], inputs_embeds)
+            inputs_embeds = _insert_image_embeddings(inputs_embeds, image_mask, hidden)
             visual_pos_masks = image_mask
 
         # Qwen3-VL's 3D M-RoPE index, derived from the vision-start/pad token ids.
