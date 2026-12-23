@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import gc
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -456,12 +457,14 @@ class MiniMaxH3Pipeline:
         block_cache_config: BlockCacheConfig | None = None,
         cache_text_conditioning: bool = False,
         verbose: bool = True,
+        progress_callback: Callable[[int, int, float], None] | None = None,
     ) -> GenerationResult:
         """Generate a clip.
 
         Args:
             duration_seconds: 5 to 15; snapped up to the ``17n + 5`` frame grid the VAE encodes.
             num_inference_steps: the weights are CFG-distilled, so each step is one forward.
+            progress_callback: completed steps, total steps and estimated remaining denoising seconds.
             keyframe_anchors: ``"first"`` / ``"last"`` per conditioning keyframe, in packed order.
             height, width: override the canvas ``aspect`` would resolve to. Both must be multiples
                 of 32. H3 was released for a 768-pixel short edge only, so anything else is
@@ -678,11 +681,13 @@ class MiniMaxH3Pipeline:
                 stepped_audio = None
                 self._memory_guard_boundary()
             step_times.append(time.perf_counter() - started)
+            done = i + 1
+            total = len(video_sched.timesteps)
+            eta = sum(step_times) / done * (total - done)
+            if progress_callback is not None:
+                progress_callback(done, total, eta)
             if verbose:
-                done = i + 1
-                mean = sum(step_times) / len(step_times)
-                eta = mean * (len(video_sched.timesteps) - done)
-                print(f"  step {done}/{len(video_sched.timesteps)}  "
+                print(f"  step {done}/{total}  "
                       f"{step_times[-1]:.1f}s  eta {eta / 60:.1f} min", flush=True)
 
         # 7. Decode both modalities.

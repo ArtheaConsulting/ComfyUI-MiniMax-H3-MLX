@@ -358,6 +358,7 @@ class MiniMaxH3Generate:
                 "start_image": ("IMAGE",),
                 "end_image": ("IMAGE",),
             },
+            "hidden": {"unique_id": "UNIQUE_ID"},
         }
 
     RETURN_TYPES = ("MINIMAX_H3_RESULT", "STRING")
@@ -391,6 +392,7 @@ class MiniMaxH3Generate:
         cache_text_conditioning: bool,
         start_image=None,
         end_image=None,
+        unique_id=None,
     ):
         if width % 32 or height % 32:
             raise ValueError(f"width and height must be multiples of 32; got {width}x{height}")
@@ -423,9 +425,29 @@ class MiniMaxH3Generate:
                 cache_depth=float(block_cache_depth),
             )
 
+        from comfy.utils import ProgressBar
+        from server import PromptServer
+
+        server = getattr(PromptServer, "instance", None)
+        send_text = getattr(server, "send_progress_text", None)
+        bar = ProgressBar(int(steps) - 1)
+
+        def status(text):
+            if send_text is not None and unique_id is not None:
+                send_text(text, unique_id, getattr(server, "client_id", None))
+
+        def report_step(done, total, eta):
+            bar.update_absolute(done, total)
+            if done == total:
+                status(f"{done}/{total} · Decoding video and audio…")
+            else:
+                minutes, seconds = divmod(round(eta), 60)
+                status(f"Denoising {done}/{total} · ETA {minutes}:{seconds:02d}")
+
         # A pipeline owns mutable phase caches and is not thread-safe. ComfyUI normally
         # executes one queue item at a time, but the lock also protects API callers.
         with pipeline.lock:
+            status("Preparing generation…")
             output = pipeline.pipeline(
                 str(prompt),
                 duration_seconds=float(duration_seconds),
@@ -438,9 +460,11 @@ class MiniMaxH3Generate:
                 drop_adaln=bool(drop_adaln),
                 block_cache_config=cache_config,
                 cache_text_conditioning=bool(cache_text_conditioning),
+                progress_callback=report_step,
                 verbose=True,
             )
 
+        status("Generation complete")
         result = MiniMaxH3Result(
             video=output.video,
             audio=output.audio,
